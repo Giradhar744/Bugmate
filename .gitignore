@@ -1,0 +1,17 @@
+# Environment
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+
+# Workspace (cloned repos — can be large)
+workspace/
+
+# OS
+.DS_Store
+Thumbs.db

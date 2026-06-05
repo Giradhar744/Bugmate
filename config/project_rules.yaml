@@ -1,0 +1,78 @@
+# Per-repository conventions and rules
+# The agent uses these to follow project-specific patterns
+
+repositories:
+
+  spf13/cobra:
+    language: go
+    test_command: "go test ./..."
+    lint_command: "go vet ./..."
+    build_command: "go build ./..."
+    conventions:
+      - "Use cobra.Command struct for all commands"
+      - "Error messages should be lowercase, no trailing punctuation"
+      - "Functions should have GoDoc comments"
+      - "Test files end in _test.go and use testing.T"
+      - "Use fmt.Errorf for error wrapping with %w verb"
+    key_files:
+      - "command.go"       # Core Command struct
+      - "cobra.go"         # Package init and helpers
+      - "completions.go"   # Shell completions
+      - "args.go"          # Argument validators
+    ignore_patterns:
+      - "vendor/"
+      - "*.pb.go"
+      - "zz_generated*"
+
+  gin-gonic/gin:
+    language: go
+    test_command: "go test ./..."
+    lint_command: "go vet ./..."
+    build_command: "go build ./..."
+    conventions:
+      - "Handler functions take *gin.Context as argument"
+      - "Use c.JSON(), c.String() etc for responses"
+      - "Middleware returns gin.HandlerFunc"
+      - "Error messages are lowercase"
+      - "Benchmarks use testing.B"
+    key_files:
+      - "gin.go"
+      - "context.go"
+      - "routergroup.go"
+      - "middleware.go"
+    ignore_patterns:
+      - "vendor/"
+      - "testdata/"
+
+  go-playground/validator:
+    language: go
+    test_command: "go test ./..."
+    lint_command: "go vet ./..."
+    build_command: "go build ./..."
+    conventions:
+      - "Validators registered via RegisterValidation"
+      - "Custom validators follow FuncCtx signature"
+      - "Tag names are lowercase with underscores"
+    key_files:
+      - "validator.go"
+      - "baked_in.go"
+      - "regexes.go"
+    ignore_patterns:
+      - "vendor/"
+
+  golangci/golangci-lint:
+    language: go
+    test_command: "go test ./..."
+    lint_command: "go vet ./..."
+    build_command: "go build ./..."
+    conventions:
+      - "Linter config in .golangci.yml"
+      - "Each linter in its own package under pkg/golinters/"
+      - "Use issues.Issue struct for reporting"
+    key_files:
+      - "pkg/golinters/"
+      - "pkg/lint/"
+      - "pkg/config/"
+    ignore_patterns:
+      - "vendor/"
+      - "*.pb.go"

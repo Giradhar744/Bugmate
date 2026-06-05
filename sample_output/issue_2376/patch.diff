@@ -1,0 +1,197 @@
+diff --git a/bash_completions.go b/bash_completions.go
+index f4d198c..3dcc721 100644
+--- a/bash_completions.go
++++ b/bash_completions.go
+@@ -86,9 +86,25 @@ __%[1]s_handle_go_custom_completion()
+ 
+     # Prepare the command to request completions for the program.
+     # Calling ${words[0]} instead of directly %[1]s allows handling aliases
+-    args=("${words[@]:1}")
++    local comp_args=()
++    local i=1
++    while [[ ${i} -lt ${COMP_CWORD} ]]; do
++        comp_args+=("${COMP_WORDS[i]}")
++        i=$((i+1))
++    done
++
++    local current_word_start_char_idx=${COMP_POINT}
++    # Find the start character index of the current word in COMP_LINE
++    while [[ ${current_word_start_char_idx} -gt 0 && "${COMP_LINE:$((current_word_start_char_idx-1)):1}" != " " ]]; do
++        current_word_start_char_idx=$((current_word_start_char_idx-1))
++    done
++    local reconstructed_cur=${COMP_LINE:${current_word_start_char_idx}:${COMP_POINT}-${current_word_start_char_idx}}
++
+     # Disable ActiveHelp which is not supported for bash completion v1
+-    requestComp="%[8]s=0 ${words[0]} %[2]s ${args[*]}"
++    local original_comp_wordbreaks=$COMP_WORDBREAKS
++    COMP_WORDBREAKS=${COMP_WORDBREAKS//:/}
++    requestComp="%[8]s=0 ${words[0]} %[2]s ${comp_args[*]} \"${reconstructed_cur}\""
++    COMP_WORDBREAKS=$original_comp_wordbreaks
+ 
+     lastParam=${words[$((${#words[@]}-1))]}
+     lastChar=${lastParam:$((${#lastParam}-1)):1}
+diff --git a/bash_completionsV2.go b/bash_completionsV2.go
+index faccbdd..ef3653e 100644
+--- a/bash_completionsV2.go
++++ b/bash_completionsV2.go
+@@ -58,8 +58,13 @@ __%[1]s_get_completion_results() {
+ 
+     # Prepare the command to request completions for the program.
+     # Calling ${words[0]} instead of directly %[1]s allows handling aliases
+-    args=("${words[@]:1}")
+-    requestComp="${words[0]} %[2]s ${args[*]}"
++    local comp_args=()
++    local i=1
++    while [[ ${i} -lt ${COMP_CWORD} ]]; do
++        comp_args+=("${COMP_WORDS[i]}")
++        i=$((i+1))
++    done
++    requestComp="${words[0]} %[2]s ${comp_args[*]} \"${COMP_WORDS[COMP_CWORD]}\""
+ 
+     lastParam=${words[$((${#words[@]}-1))]}
+     lastChar=${lastParam:$((${#lastParam}-1)):1}
+diff --git a/completions.go b/completions.go
+index 9a8259f..7e8b2e3 100644
+--- a/completions.go
++++ b/completions.go
+@@ -314,13 +314,24 @@ type SliceValue interface {
+ }
+ 
+ func (c *Command) getCompletions(args []string) (*Command, []Completion, ShellCompDirective, error) {
+-	// The last argument, which is not completely typed by the user,
+-	// should not be part of the list of arguments
+-	toComplete := args[len(args)-1]
+-	// Copy trimmedArgs to a new slice to avoid mutating the caller's
+-	// backing array (which may be os.Args) when later appending "--".
+-	trimmedArgs := make([]string, len(args)-1)
+-	copy(trimmedArgs, args[:len(args)-1])
++	var toComplete string
++	var trimmedArgs []string
++
++	if len(args) > 0 {
++		lastArg := args[len(args)-1]
++		if len(args) > 1 && strings.HasPrefix(lastArg, ":") {
++			// Bash splits arguments with colons, e.g., "local:/path" becomes "local" and ":/path".
++			// We need to reconstruct the full argument for ValidArgsFunction.
++			toComplete = args[len(args)-2] + lastArg
++			trimmedArgs = make([]string, len(args)-2)
++			copy(trimmedArgs, args[:len(args)-2])
++		} else {
++			toComplete = lastArg
++			trimmedArgs = make([]string, len(args)-1)
++			copy(trimmedArgs, args[:len(args)-1])
++		}
++	}
++
+ 
+ 	var finalCmd *Command
+ 	var finalArgs []string
+diff --git a/completions_test.go b/completions_test.go
+index d8c1464..b086438 100644
+--- a/completions_test.go
++++ b/completions_test.go
+@@ -4127,3 +4127,104 @@ func TestCompletionDoesNotMutateOsArgs(t *testing.T) {
+ 		t.Errorf("os.Args[2] was mutated: expected %q, got %q", "x", os.Args[2])
+ 	}
+ }
++
++
++func TestValidArgsFunctionWithColon(t *testing.T) {
++	var receivedArgs []string
++	var receivedToComplete string
++
++	rootCmd := &Command{
++		Use: "repro",
++		Run: emptyRun,
++	}
++
++	lsCmd := &Command{
++		Use:   "ls <path>",
++		Short: "Reproduction for colon split issue",
++		Args:  MaximumNArgs(1),
++		ValidArgsFunction: func(cmd *Command, args []string, toComplete string) ([]string, ShellCompDirective) {
++			receivedArgs = args
++			receivedToComplete = toComplete
++			return []string{"local:/tmp/file1", "local:/tmp/file2"}, ShellCompDirectiveNoFileComp
++		},
++		Run: emptyRun,
++	}
++
++	rootCmd.AddCommand(lsCmd)
++
++	// Simulate completion for "./repro ls local:/"
++	// The __complete command expects the command name, then __complete, then the args.
++	// So, for "repro ls local:/", the args to __complete would be:
++	// "ls", "local:/"
++	_, err := executeCommand(rootCmd, ShellCompNoDescRequestCmd, "ls", "local:/")
++	if err != nil {
++		t.Errorf("Unexpected error: %v", err)
++	}
++
++	expectedArgs := []string{"ls"}
++	expectedToComplete := "local:/"
++
++	if !equalStringSlice(receivedArgs, expectedArgs) {
++		t.Errorf("Expected args: %v, got: %v", expectedArgs, receivedArgs)
++	}
++
++	if receivedToComplete != expectedToComplete {
++		t.Errorf("Expected toComplete: %q, got: %q", expectedToComplete, receivedToComplete)
++	}
++}
++
++// Helper to compare string slices
++func equalStringSlice(a, b []string) bool {
++	if len(a) != len(b) {
++		return false
++	}
++	for i, v := range a {
++		if v != b[i] {
++			return false
++		}
++	}
++	return true
++}
++
++
++func TestValidArgsFunctionWithColon(t *testing.T) {
++	rootCmd := &Command{
++		Use: "repro",
++		Run: emptyRun,
++	}
++
++	lsCmd := &Command{
++		Use:   "ls <path>",
++		Short: "Reproduction for colon split issue",
++		Args:  MaximumNArgs(1),
++		ValidArgsFunction: func(cmd *Command, args []string, toComplete string) ([]string, ShellCompDirective) {
++			expectedToComplete := "local:/"
++			if toComplete != expectedToComplete {
++				t.Errorf("Expected toComplete: %q, got: %q", expectedToComplete, toComplete)
++			}
++			expectedArgs := []string{}
++			if len(args) != len(expectedArgs) {
++				t.Errorf("Expected args length: %d, got: %d", len(expectedArgs), len(args))
++			} else {
++				for i := range args {
++					if args[i] != expectedArgs[i] {
++						t.Errorf("Expected args[%d]: %q, got: %q", i, expectedArgs[i], args[i])
++					}
++				}
++			}
++
++			return []string{"local:/tmp/file1", "local:/tmp/file2"}, ShellCompDirectiveNoFileComp
++		},
++		Run: emptyRun,
++	}
++
++	rootCmd.AddCommand(lsCmd)
++
++	// Simulate the bash completion call: ./repro ls local:/
++	// The `ShellCompNoDescRequestCmd` is used to trigger the ValidArgsFunction
++	// and the last argument is `toComplete`.
++	_, err := executeCommand(rootCmd, ShellCompNoDescRequestCmd, "ls", "local:/")
++	if err != nil {
++		t.Errorf("Unexpected error: %v", err)
++	}
++}
